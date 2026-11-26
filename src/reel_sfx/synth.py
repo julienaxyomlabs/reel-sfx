@@ -115,3 +115,45 @@ def soft_clip(x: np.ndarray, drive: float = 1.0) -> np.ndarray:
 
 def normalize(x: np.ndarray, peak_db: float = -1.0) -> np.ndarray:
     return x * (10 ** (peak_db / 20) / (np.abs(x).max() + 1e-12))
+
+
+def highpass(x: np.ndarray, sr: int, fc: float) -> np.ndarray:
+    """Zero-phase FFT high-pass with a smooth roll-off (the complement of `lowpass`)."""
+    n = x.shape[0]; X = np.fft.rfft(x, axis=0); f = np.fft.rfftfreq(n, 1 / sr)
+    g = 1 - 1 / (1 + (f / fc) ** 4)
+    return np.fft.irfft(X * (g[:, None] if x.ndim == 2 else g), n, axis=0)
+
+
+def modes(t: np.ndarray, gen: np.random.Generator, freqs, taus, amps, split_hz: float = 0.0) -> np.ndarray:
+    """A struck resonant body: a sum of exponentially damped sines (one per mode). `split_hz` doubles each mode
+    into two close copies, the way a real bell or shell's modes come in slightly detuned pairs (slow beating)."""
+    y = np.zeros_like(t)
+    for f, tau, a in zip(freqs, taus, amps):
+        for d in ((-split_hz / 2, split_hz / 2) if split_hz else (0.0,)):
+            y += a / (2 if split_hz else 1) * np.sin(2 * np.pi * (f + d) * t + gen.uniform(0, 2 * np.pi)) * np.exp(-t / tau)
+    return y
+
+
+def room(x: np.ndarray, sr: int, gen: np.random.Generator, rt60: float = 0.6, mix: float = 0.2,
+         damp_hz: float = 6000.0, predelay_ms: float = 8.0, width: float = 0.8) -> np.ndarray:
+    """A computed (not recorded) room: the impulse response is generated here from noise with an exponential decay
+    that dies faster at high frequencies, plus a few early reflections. Mono or stereo in, stereo out."""
+    if x.ndim == 1:
+        x = np.stack([x, x], 1)
+    n_ir = int(rt60 * 1.2 * sr); t = np.arange(n_ir) / sr
+    out = x.copy(); n = x.shape[0]
+    for ch in range(2):
+        noise = gen.standard_normal(n_ir) * np.exp(-6.9 * t / rt60)
+        # high frequencies decay faster: blend a low-passed copy in over time
+        dark = lowpass(noise, sr, damp_hz / 4)
+        k = np.clip(t / (rt60 * 0.5), 0, 1)
+        ir = lowpass(noise, sr, damp_hz) * (1 - k) + dark * k
+        for _ in range(4):                                     # sparse early reflections
+            i = int(gen.uniform(0.004, 0.025) * sr); ir[i] += gen.uniform(0.3, 0.6) * gen.choice([-1, 1])
+        pd = int(predelay_ms * sr / 1000); ir = np.r_[np.zeros(pd), ir][:n_ir]
+        ir /= np.sqrt((ir ** 2).sum()) + 1e-12
+        wet = np.fft.irfft(np.fft.rfft(x[:, ch], n + n_ir) * np.fft.rfft(ir, n + n_ir), n + n_ir)[:n]
+        out[:, ch] = x[:, ch] + mix * wet
+    if width < 1:
+        m = out.mean(1, keepdims=True); out = m + (out - m) * width
+    return out

@@ -10,6 +10,6 @@ from .library import anchor, info, list_sounds, load, path, render
 from .mix import duck, mix, place
 from .wavio import read_wav, write_wav
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 __all__ = ['anchor', 'info', 'list_sounds', 'load', 'path', 'render', 'place', 'duck', 'mix', 'read_wav', 'write_wav',
            '__version__']

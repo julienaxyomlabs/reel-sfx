@@ -4,12 +4,16 @@ Every audio file in this package is the deterministic output of a recipe in `src
 the seed recorded in `sounds.json`. A recipe uses only:
 
 - oscillators (sines, glides, harmonic stacks, textbook bell partial ratios),
+- damped modes (sums of exponentially decaying sines) for struck bodies such as a bell shell or a mouse button,
 - random noise shaped with FFT filters,
+- a computed room: its impulse response is generated in `synth.room` from decaying noise and a few random early
+  reflections, never recorded or measured,
 - envelopes, fades, soft clipping and stereo decorrelation written in `src/reel_sfx/synth.py`.
 
 **No recording, sample, preset, impulse response or analysis of any existing sound** went into a recipe. This
 covers spectra, envelopes and fitted parameters taken from a reference. The recipes were not tuned by A/B-ing
-against third-party sound effects either.
+against third-party sound effects either. Version 0.2 recipes were checked only against plain-text descriptions
+("a short bubble pop", "a computer mouse click") with an audio-text model, never against reference audio.
 
 How this is enforced:
 

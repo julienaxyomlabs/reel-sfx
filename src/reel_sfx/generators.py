@@ -11,8 +11,8 @@ from typing import Callable, Dict, List, Tuple
 
 import numpy as np
 
-from .synth import (SR, adsr, chirp, exp_decay, fade, lowpass, normalize, rng, shaped_noise, soft_clip, stereo,
-                    sweep_filter_noise, t_axis)
+from .synth import (SR, adsr, chirp, exp_decay, fade, highpass, lowpass, modes, normalize, rng, room, shaped_noise,
+                    soft_clip, stereo, sweep_filter_noise, t_axis)
 
 Stereo = np.ndarray
 
@@ -126,12 +126,16 @@ def swell_reverse(seed, sr):
 @recipe('impact.sub', 'Sub impact', 'impact', 'onset', ['impact', 'hit', 'sub', 'punch', 'reveal'],
         'A heavy hit on a reveal, a title slam or a punch-in.', -10, seed=31)
 def impact_sub(seed, sr):
-    dur = 1.6; n = int(dur * sr); g = rng(seed); t = t_axis(dur, sr)
-    sub = chirp(38 + 34 * np.exp(-t / 0.08), sr) * exp_decay(n, sr, 0.45)
-    thump = np.sin(2 * np.pi * 150 * t) * exp_decay(n, sr, 0.05) * 0.5
-    crack = shaped_noise(n, sr, g, 1500, 9000) * exp_decay(n, sr, 0.004) * 0.7
-    y = soft_clip(sub + thump + crack, 1.6)
-    return normalize(fade(stereo(y, width=0.15, gen=g), sr, 0.0005, 0.2)), 0.0005
+    # a big body hit in a large space: a noise-driven low body (no pitch sweep, which is what makes a kick drum),
+    # a short mid crunch, a low tail that settles slowly, then a computed hall
+    dur = 2.4; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed)
+    excite = shaped_noise(n, sr, g, 25, 260, -2) * np.exp(-t / 0.22)
+    sub = np.sin(2 * np.pi * 41 * t + 0.4) * np.exp(-t / 0.5) * adsr(n, sr, 0.006)
+    crunch = soft_clip(shaped_noise(n, sr, g, 300, 3500, -3) * np.exp(-t / 0.035) * 2.5, 2.0) * 0.45
+    snap = shaped_noise(n, sr, g, 2000, 12000) * np.exp(-t / 0.002) * 0.35
+    y = soft_clip(1.1 * excite + 0.7 * sub + crunch + snap, 1.4)
+    y = room(stereo(y, width=0.25, gen=g), sr, g, rt60=1.8, mix=0.45, damp_hz=3500, predelay_ms=14)
+    return normalize(fade(y, sr, 0.0005, 0.5)), 0.0005
 
 
 @recipe('impact.boom', 'Distant boom', 'impact', 'onset', ['boom', 'impact', 'rumble', 'cinematic', 'low'],
@@ -172,16 +176,22 @@ def heartbeat(seed, sr):
 # ── pops, blips, clicks ─────────────────────────────────────────────────────────────────────────────
 
 @recipe('pop.short', 'Short pop', 'pop', 'onset', ['pop', 'sticker', 'appear', 'bubble'],
-        'A sticker, emoji or icon appearing.', -16, seed=41)
+        'A sticker, emoji or icon appearing.', -10, seed=41)
 def pop_short(seed, sr):
+    # a small air cavity snapping open (bubble or cork): a broadband snap, then a Helmholtz-like resonance whose
+    # pitch rises as the cavity collapses, high-passed so it never reads as a drum
     dur = 0.14; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed)
-    y = chirp(330 + 700 * np.exp(-t / 0.012), sr) * exp_decay(n, sr, 0.028)
-    y += shaped_noise(n, sr, g, 2000, 8000) * exp_decay(n, sr, 0.0015) * 0.25
-    return normalize(fade(stereo(y, width=0.1, gen=g), sr, 0.0004, 0.02)), 0.0004
+    f = 950 * (1 + 0.6 * (1 - np.exp(-t / 0.012)))
+    body = chirp(f, sr, g.uniform(0, 6.28)) * np.exp(-t / 0.009)
+    body += 0.35 * chirp(f * 2.3, sr, g.uniform(0, 6.28)) * np.exp(-t / 0.004)
+    snap = shaped_noise(n, sr, g, 1500, 12000) * np.exp(-t / 0.0006) * 0.8
+    y = highpass(body + snap, sr, 450)
+    y = room(stereo(y, width=0.1, gen=g), sr, g, rt60=0.18, mix=0.12, damp_hz=7000, predelay_ms=3)
+    return normalize(fade(y, sr, 0.0003, 0.03)), 0.0003
 
 
 @recipe('blip.tone', 'Tonal blip', 'pop', 'onset', ['blip', 'tone', 'ui', 'notification', 'counter'],
-        'Counters, small UI confirmations, list items appearing.', -18, seed=42)
+        'Counters, small UI confirmations, list items appearing.', -13, seed=42)
 def blip_tone(seed, sr):
     dur = 0.1; n = int(dur * sr); t = t_axis(dur, sr)
     y = (np.sin(2 * np.pi * 1320 * t) + 0.18 * np.sin(2 * np.pi * 2640 * t)) * adsr(n, sr, 0.002, 0.0, 1.0, 0.08, 2.0)
@@ -189,7 +199,7 @@ def blip_tone(seed, sr):
 
 
 @recipe('bloop.up', 'Rising bloop', 'pop', 'onset', ['bloop', 'glide', 'up', 'playful', 'appear'],
-        'Something growing or popping up; lighter than an impact.', -17, seed=43)
+        'Something growing or popping up; lighter than an impact.', -13, seed=43)
 def bloop_up(seed, sr):
     dur = 0.24; n = int(dur * sr); t = t_axis(dur, sr)
     y = chirp(280 * (1250 / 280) ** (t / dur) ** 0.8, sr) * np.sin(np.pi * np.clip(t / dur, 0, 1)) ** 1.4
@@ -197,15 +207,22 @@ def bloop_up(seed, sr):
 
 
 @recipe('click.ui', 'UI click', 'click', 'onset', ['click', 'mouse', 'ui', 'button', 'tap'],
-        'Cursor clicks, taps and button presses.', -18, seed=51)
+        'Cursor clicks, taps and button presses.', -6, seed=51)
 def click_ui(seed, sr):
-    dur = 0.06; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed)
-    y = shaped_noise(n, sr, g, 1800, 9000) * exp_decay(n, sr, 0.0018) + 0.5 * np.sin(2 * np.pi * 3100 * t) * exp_decay(n, sr, 0.005)
-    return normalize(stereo(y, width=0.05, gen=g)), 0.0
+    # a mouse button: the switch's sharp tick on a short, bright plastic ring, then the switch's second, lighter tick
+    # 9 ms later (press and settle). No low body: a low resonance is what makes a click read as wood
+    dur = 0.06; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed); hi = 3400; tau = 0.003
+    tick = shaped_noise(n, sr, g, 2000, 16000, -1) * np.exp(-t / 0.0003)
+    shell = modes(t, g, (hi, hi * 1.62, hi * 2.5), (tau, tau * 0.7, tau * 0.5), (1.0, 0.5, 0.3))
+    t2 = np.clip(t - 0.009, 0, None); on2 = t >= 0.009
+    second = on2 * (0.5 * shaped_noise(n, sr, g, 2500, 14000) * np.exp(-t2 / 0.0003)
+                    + 0.3 * modes(t2, g, (hi * 1.1,), (tau * 0.6,), (1.0,)))
+    y = highpass(0.8 * tick + 0.5 * shell + second, sr, 300)
+    return normalize(fade(stereo(y, width=0.05, gen=g), sr, 0.0002, 0.01)), 0.0
 
 
 @recipe('tick.clock', 'Clock tick', 'click', 'onset', ['tick', 'clock', 'timer', 'countdown', 'tension'],
-        'A ticking clock; repeat it and speed it up for tension.', -20, seed=52)
+        'A ticking clock; repeat it and speed it up for tension.', -7, seed=52)
 def tick_clock(seed, sr):
     dur = 0.05; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed)
     y = np.sin(2 * np.pi * 3600 * t) * exp_decay(n, sr, 0.003) + shaped_noise(n, sr, g, 3000, 12000) * exp_decay(n, sr, 0.0008) * 0.4
@@ -213,7 +230,7 @@ def tick_clock(seed, sr):
 
 
 @recipe('tock.wood', 'Wooden tock', 'click', 'onset', ['wood', 'tock', 'knock', 'piece', 'chess', 'board'],
-        'A wooden piece set down on a board; small knocks.', -16, seed=53)
+        'A wooden piece set down on a board; small knocks.', -8, seed=53)
 def tock_wood(seed, sr):
     dur = 0.16; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed)
     body = 0.55 * np.sin(2 * np.pi * 520 * t) * exp_decay(n, sr, 0.018) + 0.35 * np.sin(2 * np.pi * 190 * t) * exp_decay(n, sr, 0.035)
@@ -226,12 +243,14 @@ def tock_wood(seed, sr):
 @recipe('bell.ding', 'Small bell ding', 'bell', 'onset', ['bell', 'ding', 'notification', 'correct', 'chime'],
         'Notifications, a correct answer, a clean "done".', -16, seed=61)
 def bell_ding(seed, sr):
-    dur = 2.4; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed); f0 = 1046.5
-    # textbook church-bell partial ratios (hum, prime, tierce, quint, nominal, upper partials)
-    parts = ((0.5, 0.25, 1.4), (1.0, 1.0, 1.1), (1.2, 0.55, 0.8), (1.5, 0.35, 0.6), (2.0, 0.6, 0.55), (2.5, 0.2, 0.35), (3.0, 0.15, 0.25))
-    y = sum(a * np.sin(2 * np.pi * f0 * r * (1 + g.uniform(-0.002, 0.002)) * t + g.uniform(0, 6.28)) * np.exp(-t / tau) for r, a, tau in parts)
-    y += shaped_noise(n, sr, g, 2000, 10000) * exp_decay(n, sr, 0.002) * 0.4
-    return normalize(fade(stereo(y, width=0.3, gen=g), sr, 0.0005, 0.3)), 0.0005
+    # a small desk bell: a thin metal shell struck once. Inharmonic shell modes, each split into a slowly beating
+    # pair, a bright metallic strike, short enough to sit under speech, in a small computed room
+    dur = 1.6; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed); f0 = 2200
+    y = modes(t, g, [f0 * r for r in (1.0, 2.76, 5.40, 8.93)], (0.55, 0.28, 0.12, 0.06), (1.0, 0.45, 0.22, 0.1),
+              split_hz=2.5)
+    y += shaped_noise(n, sr, g, 3000, 14000) * np.exp(-t / 0.0015) * 0.5
+    y = room(stereo(y, width=0.2, gen=g), sr, g, rt60=0.45, mix=0.15, damp_hz=9000, predelay_ms=4)
+    return normalize(fade(y, sr, 0.0003, 0.35)), 0.0003
 
 
 @recipe('bleep.censor', 'Censor bleep (1 kHz)', 'tone', 'onset', ['bleep', 'censor', 'beep', 'tone', '1khz'],
@@ -239,6 +258,53 @@ def bell_ding(seed, sr):
 def bleep_censor(seed, sr, dur=0.6):
     t = t_axis(dur, sr); y = np.sin(2 * np.pi * 1000 * t)
     return normalize(fade(np.stack([y, y], 1), sr, 0.004, 0.006), -3), 0.0
+
+
+@recipe('tape.stop', 'Tape stop', 'tone', 'onset', ['tape stop', 'slow down', 'pitch dive', 'stop', 'punchline'],
+        'Everything winds down: a punchline, a fail, a hard stop. The anchor is where the slowdown starts.', -16, seed=63)
+def tape_stop(seed, sr):
+    # a bright tone in octaves, written here, played back by a "tape" whose speed falls to zero: pitch, level and
+    # brightness all follow the playback rate. A mid-high source keeps the dive audible; a low one reads as a kick
+    T = 0.9; dur = T + 0.1; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed); base = 440
+    rate = np.clip(1 - t / T, 0, 1) ** 1.6
+    pos = np.cumsum(rate) / sr                                    # position on the tape, s
+    src = np.zeros(n)
+    for k, r in enumerate((1, 2, 4)):
+        ph = 2 * np.pi * base * r * pos + g.uniform(0, 6.28)
+        src += (np.sin(ph) + 0.5 * np.sin(2 * ph) + 0.3 * np.sin(3 * ph) + 0.2 * np.sin(4 * ph)) / (1 + 0.3 * k)
+    src += 0.4 * np.sin(2 * np.pi * base / 2 * pos)               # a light bass, an octave down
+    y = soft_clip(0.3 * src, 1.4) * rate ** 0.4
+    out = np.zeros(n)                                             # darken as it slows (block low-pass)
+    for i in range(0, n, 1024):
+        out[i:i + 1024] = lowpass(y[i:i + 1024], sr, 400 + 10000 * rate[min(i, n - 1)])
+    out = highpass(out, sr, 60)
+    return normalize(fade(stereo(out, width=0.2, gen=g), sr, 0.003, 0.05)), 0.0
+
+
+@recipe('crickets.night', 'Night crickets', 'ambience', 'onset', ['crickets', 'night', 'silence', 'awkward', 'ambience'],
+        'Awkward silence after a line; a quiet bed under an end card. Loop or trim it.', -11, seed=72)
+def crickets_night(seed, sr):
+    # a few field crickets at different distances: each chirp is a train of short pulses on a 4-5 kHz carrier
+    # (the wing's resonance), each insect with its own pitch, pulse rate and chirp rhythm, plus faint night air
+    dur = 4.0; n = int(dur * sr); t = t_axis(dur, sr); g = rng(seed)
+    y = np.zeros((n, 2))
+    for k in range(4):
+        fc = g.uniform(4100, 5100); pulse_hz = g.uniform(26, 34); pulses = int(g.integers(3, 5))
+        period = g.uniform(0.42, 0.7); level = (1.0, 0.6, 0.4, 0.28)[k]; pan = g.uniform(-0.7, 0.7)
+        env = np.zeros(n); start = g.uniform(0, period)
+        while start < dur:
+            for p in range(pulses):
+                t0 = start + p / pulse_hz; i0 = int(t0 * sr); m = int(0.016 * sr)
+                if i0 + m < n:
+                    env[i0:i0 + m] += np.sin(np.pi * np.arange(m) / m) ** 2 * g.uniform(0.8, 1.0)
+            start += period * g.uniform(0.95, 1.05)
+        tone = np.sin(2 * np.pi * fc * t + g.uniform(0, 6.28)) + 0.12 * np.sin(4 * np.pi * fc * t)
+        c = lowpass(tone * env, sr, 9000) * level
+        y += stereo(c, pan=pan)
+    air = lowpass(shaped_noise(n, sr, g, 60, 2000, -4), sr, 800) * 0.02
+    y += stereo(air, width=0.9, gen=g)
+    y = room(y, sr, g, rt60=0.9, mix=0.3, damp_hz=7000, predelay_ms=20)
+    return normalize(fade(y, sr, 0.3, 0.6), -6), 0.0
 
 
 @recipe('drone.pulse', 'Pulsing sub drone', 'drone', 'onset', ['drone', 'tension', 'pulse', 'sub', 'bed'],
